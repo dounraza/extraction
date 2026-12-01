@@ -1,5 +1,5 @@
 
-name: Fetch Quitus - STAGING
+name: Fetch Quitus - MongoDB
 
 on:
   workflow_dispatch:
@@ -21,20 +21,27 @@ permissions:
 
 jobs:
   fetch-quitus:
-    name: Deploy and execute on STAGING
+    name: Execute Python script
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
-    # Configuration directe
     env:
-      STAGING_HOST: "TON_HOST"
-      STAGING_USER: "TON_UTILISATEUR"
-      STAGING_PORT: "22"
-      STAGING_PATH: "/home/TON_UTILISATEUR/staging"
+      MONGODB_URI: ${{ secrets.MONGODB_URI }}
+      MONGODB_DATABASE: ${{ secrets.MONGODB_DATABASE }}
 
     steps:
+      # 1. Récupérer le projet
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Installer Python
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+          cache: "pip"
+
+      # 3. Vérifier les dates
       - name: Validate dates
         env:
           DATE_DEBUT: ${{ inputs.date_debut }}
@@ -44,98 +51,99 @@ jobs:
           import os
           from datetime import datetime
 
-          debut = datetime.strptime(os.environ["DATE_DEBUT"], "%d/%m/%Y")
-          fin = datetime.strptime(os.environ["DATE_FIN"], "%d/%m/%Y")
+          debut = datetime.strptime(
+              os.environ["DATE_DEBUT"], "%d/%m/%Y"
+          )
+
+          fin = datetime.strptime(
+              os.environ["DATE_FIN"], "%d/%m/%Y"
+          )
 
           if debut > fin:
-              raise SystemExit("Date de début supérieure à date de fin")
+              raise SystemExit(
+                  "Erreur : date de début supérieure à date de fin"
+              )
 
-          print("Période valide")
+          print("Dates valides")
           PY
 
-      - name: Configure SSH
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.STAGING_SSH_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+      # 4. Vérifier la configuration MongoDB
+      - name: Check MongoDB configuration
         run: |
           set -e
 
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
+          if [ -z "$MONGODB_URI" ]; then
+            echo "Erreur : le secret MONGODB_URI est manquant"
+            exit 1
+          fi
 
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
+          echo "Configuration MongoDB présente"
 
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Test SSH connection
+      # 5. Installer les dépendances
+      - name: Install dependencies
         run: |
-          set -e
+          python -m pip install --upgrade pip
 
-          test -n "$STAGING_HOST"
-          test -n "$STAGING_USER"
-          test -n "$STAGING_PORT"
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            echo "Erreur : requirements.txt introuvable"
+            exit 1
+          fi
 
-          ssh -i ~/.ssh/id_ed25519 \
-            -p "$STAGING_PORT" \
-            "$STAGING_USER@$STAGING_HOST" \
-            "echo 'Connexion SSH STAGING OK'"
-
-      - name: Create remote directories
+      # 6. Tester la connexion MongoDB
+      - name: Test MongoDB connection
         run: |
-          ssh -i ~/.ssh/id_ed25519 \
-            -p "$STAGING_PORT" \
-            "$STAGING_USER@$STAGING_HOST" \
-            "mkdir -p '$STAGING_PATH/data/logs'"
+          python - <<'PY'
+          import os
+          from pymongo import MongoClient
 
-      - name: Deploy Python project
+          uri = os.environ["MONGODB_URI"]
+
+          client = MongoClient(
+              uri,
+              serverSelectionTimeoutMS=10000
+          )
+
+          client.admin.command("ping")
+
+          print("Connexion MongoDB réussie")
+
+          client.close()
+          PY
+
+      # 7. Préparer le dossier data
+      - name: Create data directory
         run: |
-          rsync -avz \
-            -e "ssh -i ~/.ssh/id_ed25519 -p $STAGING_PORT" \
-            --exclude='.git/' \
-            --exclude='.github/' \
-            --exclude='.env' \
-            --exclude='.venv/' \
-            --exclude='venv/' \
-            --exclude='__pycache__/' \
-            --exclude='data/' \
-            ./ "$STAGING_USER@$STAGING_HOST:$STAGING_PATH/"
+          mkdir -p data
 
-      - name: Execute Python script on STAGING
+      # 8. Exécuter le script Python
+      - name: Execute fetch_quitus1.py
         env:
           DATE_DEBUT: ${{ inputs.date_debut }}
           DATE_FIN: ${{ inputs.date_fin }}
         run: |
-          ssh -i ~/.ssh/id_ed25519 \
-            -p "$STAGING_PORT" \
-            "$STAGING_USER@$STAGING_HOST" \
-            "bash -s" <<EOF
-          set -e
+          python fetch_quitus1.py \
+            "$DATE_DEBUT" \
+            "$DATE_FIN"
 
-          cd "$STAGING_PATH"
+      # 9. Vérifier les fichiers générés
+      - name: Check generated files
+        run: |
+          echo "Fichiers générés dans data :"
 
-          echo "Installation des dépendances..."
+          find data -maxdepth 2 -type f -print
 
-          python3 -m venv .venv
-          .venv/bin/python -m pip install --upgrade pip
-
-          if [ -f requirements.txt ]; then
-            .venv/bin/python -m pip install -r requirements.txt
+          if [ -z "$(find data -type f -print -quit)" ]; then
+            echo "Erreur : aucun fichier généré dans data/"
+            exit 1
           fi
 
-          mkdir -p data/logs
-
-          echo "Exécution du script Python..."
-
-          .venv/bin/python fetch_quitus1.py "$DATE_DEBUT" "$DATE_FIN"
-
-          echo "Fichiers générés :"
-          find data -maxdepth 2 -type f -printf '%p (%s bytes)\n'
-
-          echo "Traitement terminé."
-          EOF
-
-      - name: Cleanup SSH
-        if: always()
-        run: rm -rf ~/.ssh
+      # 10. Télécharger les résultats
+      - name: Upload generated files
+        uses: actions/upload-artifact@v4
+        with:
+          name: quitus-${{ github.run_number }}
+          path: data/
+          if-no-files-found: error
+          retention-days: 30
