@@ -21,15 +21,20 @@ permissions:
 
 jobs:
   fetch-quitus:
-    name: Execute Python script on STAGING
+    name: Deploy and execute on STAGING
     runs-on: ubuntu-latest
 
+    # Configuration directe
+    env:
+      STAGING_HOST: "TON_HOST"
+      STAGING_USER: "TON_UTILISATEUR"
+      STAGING_PORT: "22"
+      STAGING_PATH: "/home/TON_UTILISATEUR/staging"
+
     steps:
-      # 1. Récupérer le code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Vérifier les dates
       - name: Validate dates
         env:
           DATE_DEBUT: ${{ inputs.date_debut }}
@@ -39,24 +44,22 @@ jobs:
           import os
           from datetime import datetime
 
-          date_debut = os.environ["DATE_DEBUT"]
-          date_fin = os.environ["DATE_FIN"]
-
-          debut = datetime.strptime(date_debut, "%d/%m/%Y")
-          fin = datetime.strptime(date_fin, "%d/%m/%Y")
+          debut = datetime.strptime(os.environ["DATE_DEBUT"], "%d/%m/%Y")
+          fin = datetime.strptime(os.environ["DATE_FIN"], "%d/%m/%Y")
 
           if debut > fin:
-              raise SystemExit("Erreur : la date de début est après la date de fin.")
+              raise SystemExit("Date de début supérieure à date de fin")
 
-          print(f"Période valide : {date_debut} -> {date_fin}")
+          print("Période valide")
           PY
 
-      # 3. Configurer SSH
       - name: Configure SSH
         env:
           SSH_PRIVATE_KEY: ${{ secrets.STAGING_SSH_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
         run: |
+          set -e
+
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
 
@@ -66,38 +69,27 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      # 4. Tester la connexion
       - name: Test SSH connection
-        env:
-          STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
-          STAGING_PORT: ${{ secrets.STAGING_PORT }}
         run: |
-          ssh \
-            -i ~/.ssh/id_ed25519 \
+          set -e
+
+          test -n "$STAGING_HOST"
+          test -n "$STAGING_USER"
+          test -n "$STAGING_PORT"
+
+          ssh -i ~/.ssh/id_ed25519 \
             -p "$STAGING_PORT" \
             "$STAGING_USER@$STAGING_HOST" \
             "echo 'Connexion SSH STAGING OK'"
 
-      # 5. Préparer le dossier distant
       - name: Create remote directories
-        env:
-          STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
-          STAGING_PORT: ${{ secrets.STAGING_PORT }}
-          STAGING_PATH: ${{ secrets.STAGING_PATH }}
         run: |
-          ssh -i ~/.ssh/id_ed25519 -p "$STAGING_PORT" \
+          ssh -i ~/.ssh/id_ed25519 \
+            -p "$STAGING_PORT" \
             "$STAGING_USER@$STAGING_HOST" \
             "mkdir -p '$STAGING_PATH/data/logs'"
 
-      # 6. Envoyer le code vers STAGING
-      - name: Deploy project with rsync
-        env:
-          STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
-          STAGING_PORT: ${{ secrets.STAGING_PORT }}
-          STAGING_PATH: ${{ secrets.STAGING_PATH }}
+      - name: Deploy Python project
         run: |
           rsync -avz \
             -e "ssh -i ~/.ssh/id_ed25519 -p $STAGING_PORT" \
@@ -110,44 +102,40 @@ jobs:
             --exclude='data/' \
             ./ "$STAGING_USER@$STAGING_HOST:$STAGING_PATH/"
 
-      # 7. Installer les dépendances et exécuter le script
-      - name: Run fetch_quitus1.py on STAGING
+      - name: Execute Python script on STAGING
         env:
-          STAGING_HOST: ${{ secrets.STAGING_HOST }}
-          STAGING_USER: ${{ secrets.STAGING_USER }}
-          STAGING_PORT: ${{ secrets.STAGING_PORT }}
-          STAGING_PATH: ${{ secrets.STAGING_PATH }}
           DATE_DEBUT: ${{ inputs.date_debut }}
           DATE_FIN: ${{ inputs.date_fin }}
         run: |
-          ssh -i ~/.ssh/id_ed25519 -p "$STAGING_PORT" \
+          ssh -i ~/.ssh/id_ed25519 \
+            -p "$STAGING_PORT" \
             "$STAGING_USER@$STAGING_HOST" \
             "bash -s" <<EOF
           set -e
 
           cd "$STAGING_PATH"
 
-          echo "Préparation de l'environnement Python..."
+          echo "Installation des dépendances..."
 
           python3 -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
 
           if [ -f requirements.txt ]; then
-              .venv/bin/python -m pip install -r requirements.txt
+            .venv/bin/python -m pip install -r requirements.txt
           fi
 
           mkdir -p data/logs
 
-          echo "Exécution du script..."
+          echo "Exécution du script Python..."
+
           .venv/bin/python fetch_quitus1.py "$DATE_DEBUT" "$DATE_FIN"
 
-          echo "Fichiers générés dans data :"
+          echo "Fichiers générés :"
           find data -maxdepth 2 -type f -printf '%p (%s bytes)\n'
 
-          echo "Exécution terminée."
+          echo "Traitement terminé."
           EOF
 
-      # 8. Nettoyage SSH
       - name: Cleanup SSH
         if: always()
         run: rm -rf ~/.ssh
