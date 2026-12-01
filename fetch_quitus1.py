@@ -63,7 +63,7 @@ def export_to_excel(data, filename):
     else:
         print("Warning: 'vehiculeNumero' column not found; no deduplication applied.")
 
-    df.to_excel(filename, index=False)
+    df.to_excel("data/"+filename, index=False)
     print(f"Data successfully exported to {filename} ({len(df)} records)")
 
 

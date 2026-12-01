@@ -32,22 +32,19 @@ jobs:
       - name: Installer les dépendances
         run: |
           python -m pip install --upgrade pip
-          python -m pip install requests
-          python -m pip install pymongo
-          python -m pip install pandas
-          python -m pip install openpyxl
-          python -m pip install XlsxWriter
-          python -m pip install xlrd
+          python -m pip install requests pymongo pandas openpyxl XlsxWriter xlrd
 
       # 4. Vérifier les dépendances
       - name: Vérifier les dépendances
         run: |
           python --version
-          python -c "import requests, pymongo, pandas, openpyxl, xlsxwriter, xlrd; print('Toutes les dépendances sont installées correctement')"
+          python -c "import requests, pymongo, pandas, openpyxl, xlsxwriter, xlrd; print('DEPENDANCES OK')"
 
       # 5. Créer le dossier data
       - name: Créer le dossier data
-        run: mkdir -p data
+        run: |
+          mkdir -p data
+          echo "Dossier data prêt."
 
       # 6. Exécuter le script Python
       - name: Exécuter le script
@@ -56,21 +53,23 @@ jobs:
             "${{ inputs.date_debut }}" \
             "${{ inputs.date_fin }}"
 
-      # 7. Vérifier les fichiers générés
+      # 7. Vérifier le fichier Excel généré dans data
       - name: Vérifier les fichiers générés
-        if: always()
         run: |
-          echo "Fichiers générés :"
+          echo "Contenu du dossier data :"
+          find data/ -maxdepth 2 -type f -print
+          echo "Détails :"
           ls -lah data/
-          echo "Recherche des fichiers Excel :"
-          find data/ -type f \( -name "*.xlsx" -o -name "*.xls" -o -name "*.csv" \)
 
-      # 8. Télécharger les résultats
+      # 8. Télécharger les fichiers Excel
       - name: Télécharger les résultats
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: extraction-quitus
-          path: data/
+          path: |
+            data/*.xlsx
+            data/*.xls
+            data/*.csv
           if-no-files-found: error
           retention-days: 30
