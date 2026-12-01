@@ -22,7 +22,7 @@ permissions:
 jobs:
   fetch-quitus:
     name: Execute Python script
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     env:
@@ -30,16 +30,17 @@ jobs:
       MONGODB_DATABASE: ${{ secrets.MONGODB_DATABASE }}
 
     steps:
-      # 1. Récupérer le projet
+      # 1. Récupérer le code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Installer Python
+      # 2. Installer Python 3.11
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.9"
+          python-version: "3.11"
           cache: "pip"
+          cache-dependency-path: requirements.txt
 
       # 3. Vérifier les dates
       - name: Validate dates
@@ -64,22 +65,10 @@ jobs:
                   "Erreur : date de début supérieure à date de fin"
               )
 
-          print("Dates valides")
+          print(f"Période valide : {debut.date()} -> {fin.date()}")
           PY
 
-      # 4. Vérifier la configuration MongoDB
-      - name: Check MongoDB configuration
-        run: |
-          set -e
-
-          if [ -z "$MONGODB_URI" ]; then
-            echo "Erreur : le secret MONGODB_URI est manquant"
-            exit 1
-          fi
-
-          echo "Configuration MongoDB présente"
-
-      # 5. Installer les dépendances
+      # 4. Installer les dépendances
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -87,59 +76,42 @@ jobs:
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           else
-            echo "Erreur : requirements.txt introuvable"
+            echo "ERREUR : requirements.txt introuvable"
             exit 1
           fi
 
-      # 6. Tester la connexion MongoDB
-      - name: Test MongoDB connection
-        run: |
-          python - <<'PY'
-          import os
-          from pymongo import MongoClient
-
-          uri = os.environ["MONGODB_URI"]
-
-          client = MongoClient(
-              uri,
-              serverSelectionTimeoutMS=10000
-          )
-
-          client.admin.command("ping")
-
-          print("Connexion MongoDB réussie")
-
-          client.close()
-          PY
-
-      # 7. Préparer le dossier data
+      # 5. Créer le dossier data
       - name: Create data directory
-        run: |
-          mkdir -p data
+        run: mkdir -p data
 
-      # 8. Exécuter le script Python
+      # 6. Exécuter directement le script Python
       - name: Execute fetch_quitus1.py
         env:
           DATE_DEBUT: ${{ inputs.date_debut }}
           DATE_FIN: ${{ inputs.date_fin }}
         run: |
+          echo "Début du traitement..."
+          echo "Période : $DATE_DEBUT - $DATE_FIN"
+
           python fetch_quitus1.py \
             "$DATE_DEBUT" \
             "$DATE_FIN"
 
-      # 9. Vérifier les fichiers générés
+          echo "Traitement terminé"
+
+      # 7. Vérifier les fichiers générés
       - name: Check generated files
         run: |
-          echo "Fichiers générés dans data :"
+          echo "Fichiers générés dans data/ :"
 
           find data -maxdepth 2 -type f -print
 
           if [ -z "$(find data -type f -print -quit)" ]; then
-            echo "Erreur : aucun fichier généré dans data/"
+            echo "ERREUR : aucun fichier généré dans data/"
             exit 1
           fi
 
-      # 10. Télécharger les résultats
+      # 8. Télécharger les fichiers générés
       - name: Upload generated files
         uses: actions/upload-artifact@v4
         with:
