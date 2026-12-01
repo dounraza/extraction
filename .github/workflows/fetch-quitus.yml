@@ -1,121 +1,53 @@
 
-name: Fetch Quitus - MongoDB
+name: Extraction Quitus
 
 on:
   workflow_dispatch:
     inputs:
       date_debut:
-        description: "Date de début (JJ/MM/AAAA)"
+        description: "Date début (JJ/MM/AAAA)"
         required: true
-        type: string
         default: "01/11/2026"
-
       date_fin:
-        description: "Date de fin (JJ/MM/AAAA)"
+        description: "Date fin (JJ/MM/AAAA)"
         required: true
-        type: string
         default: "01/11/2026"
-
-permissions:
-  contents: read
 
 jobs:
-  fetch-quitus:
-    name: Execute Python script
+  extraction:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-
-    env:
-      MONGODB_URI: ${{ secrets.MONGODB_URI }}
-      MONGODB_DATABASE: ${{ secrets.MONGODB_DATABASE }}
 
     steps:
-      # 1. Récupérer le code
-      - name: Checkout repository
+      - name: Récupérer le projet
         uses: actions/checkout@v4
 
-      # 2. Installer Python 3.11
-      - name: Setup Python
+      - name: Configurer Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: requirements.txt
 
-      # 3. Vérifier les dates
-      - name: Validate dates
-        env:
-          DATE_DEBUT: ${{ inputs.date_debut }}
-          DATE_FIN: ${{ inputs.date_fin }}
-        run: |
-          python - <<'PY'
-          import os
-          from datetime import datetime
-
-          debut = datetime.strptime(
-              os.environ["DATE_DEBUT"], "%d/%m/%Y"
-          )
-
-          fin = datetime.strptime(
-              os.environ["DATE_FIN"], "%d/%m/%Y"
-          )
-
-          if debut > fin:
-              raise SystemExit(
-                  "Erreur : date de début supérieure à date de fin"
-              )
-
-          print(f"Période valide : {debut.date()} -> {fin.date()}")
-          PY
-
-      # 4. Installer les dépendances
-      - name: Install dependencies
+      - name: Installer les dépendances
         run: |
           python -m pip install --upgrade pip
+          pip install pymongo pandas openpyxl
 
-          if [ -f requirements.txt ]; then
-            pip install -r requirements.txt
-          else
-            echo "ERREUR : requirements.txt introuvable"
-            exit 1
-          fi
-
-      # 5. Créer le dossier data
-      - name: Create data directory
+      - name: Créer le dossier data
         run: mkdir -p data
 
-      # 6. Exécuter directement le script Python
-      - name: Execute fetch_quitus1.py
-        env:
-          DATE_DEBUT: ${{ inputs.date_debut }}
-          DATE_FIN: ${{ inputs.date_fin }}
+      - name: Exécuter le script
         run: |
-          echo "Début du traitement..."
-          echo "Période : $DATE_DEBUT - $DATE_FIN"
-
           python fetch_quitus1.py \
-            "$DATE_DEBUT" \
-            "$DATE_FIN"
+            "${{ inputs.date_debut }}" \
+            "${{ inputs.date_fin }}"
 
-          echo "Traitement terminé"
-
-      # 7. Vérifier les fichiers générés
-      - name: Check generated files
+      - name: Vérifier les fichiers générés
         run: |
-          echo "Fichiers générés dans data/ :"
+          echo "Fichiers générés :"
+          ls -lah data/
 
-          find data -maxdepth 2 -type f -print
-
-          if [ -z "$(find data -type f -print -quit)" ]; then
-            echo "ERREUR : aucun fichier généré dans data/"
-            exit 1
-          fi
-
-      # 8. Télécharger les fichiers générés
-      - name: Upload generated files
+      - name: Télécharger les résultats
         uses: actions/upload-artifact@v4
         with:
-          name: quitus-${{ github.run_number }}
+          name: extraction-quitus
           path: data/
           if-no-files-found: error
-          retention-days: 30
